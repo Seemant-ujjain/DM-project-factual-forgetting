@@ -44,7 +44,9 @@ Code/
 ├── .gitignore
 ├── DM-project_env/              # Local environment; excluded from Git
 ├── notebooks/
-│   └── 01_data_exploration.ipynb
+│   ├── 01_data_exploration.ipynb
+│   ├── 02_data_filtering_and_audit.ipynb
+│   └── 03_graph_construction_and_features.ipynb
 ├── src/
 │   ├── data/                   # Loading, validation, cleaning
 │   ├── graph/                  # Graph construction and features
@@ -61,15 +63,18 @@ Code/
 
 The original `Project_First_draft.ipynb` was moved to
 `notebooks/01_data_exploration.ipynb` with its cells and saved outputs unchanged.
-The source directories are scaffolding; cleaning and graph algorithms have not
-been implemented yet.
+The source directories are scaffolding. Cleaning and graph construction are
+implemented in notebooks 02 and 03. See [read.md](read.md) for completed work.
 
 ## Local setup (Cursor)
 
-Open `Code/` as the project folder. The existing environment uses Python 3.13.
-From a terminal in `Code/`:
+Open the cloned repository root as the project folder (called `Code/` in the
+original local workspace). The notebooks were run with Python 3.13. For a fresh clone:
 
 ```bash
+git clone https://github.com/Seemant-ujjain/DM-project-factual-forgetting.git
+cd DM-project-factual-forgetting
+python3.13 -m venv DM-project_env
 source DM-project_env/bin/activate
 python -m pip install -r requirements.txt
 ```
@@ -77,8 +82,8 @@ python -m pip install -r requirements.txt
 Open the notebook and select **Python Environments**, then
 `DM-project_env/bin/python`. If Cursor asks for an interpreter path, choose that
 file. Installing `ipykernel` enables notebook execution in this environment.
-The environment was created and verified; dependency installation is a separate
-step and has not been performed as part of folder organization.
+Virtual environments are not included in Git. Create your own and select it as
+the notebook kernel; a saved kernel name does not create an environment on your machine.
 
 The three pinned data-library versions come from the notebook's saved Colab
 outputs. These requirements cover exploration and graph analysis only; add LLM
@@ -91,7 +96,7 @@ Activating the local virtual environment does not affect the Colab kernel.
 For the existing standalone exploration notebook, run this setup cell remotely:
 
 ```python
-%pip install datasets==4.8.5 pandas==2.2.3 networkx==3.7 matplotlib
+%pip install datasets==4.8.5 pandas==2.2.3 networkx==3.7 scipy matplotlib
 ```
 
 Colab cannot automatically access this local project tree. To use `src/` or
@@ -110,7 +115,7 @@ important data and outputs to Google Drive or another durable location.
   is `Code/`; remotely, it is wherever the project was copied or cloned.
 - Save plots to `outputs/figures/` and quality summaries to `outputs/reports/`.
 - Raw data, processed data, environments, and checkpoints are ignored by Git.
-  Small figures and reports can be versioned intentionally.
+  Generated reports are also ignored; small figures can be versioned intentionally.
 - The loaded table has 357,205 rows, matching the documented forward-edge count.
   The documented 432,562 total includes 75,357 inverse edges. Confirm export
   semantics before comparing graph metrics; popularity must exclude inverse edges.
@@ -118,4 +123,69 @@ important data and outputs to Google Drive or another durable location.
 
 ## Filtering and audit notebook
 
-Run `notebooks/02_data_filtering_and_audit.ipynb` after exploration. It preserves literal facts with identified subjects, removes rows lacking required entity QIDs, compares coverage, and audits all retained records. Outputs are in `outputs/reports/data_filtering_and_audit/`; the filtered table is `data/processed/factprop_filtered.parquet`. Flags require review and are not automatically removed. The prior entity-resolution pilot notebook was retired; its result artifacts remain for provenance.
+Run `notebooks/02_data_filtering_and_audit.ipynb` to filter missing required QIDs, audit retained data, deduplicate identity triples, and remove self-loops. Literal facts with identified subjects are retained. Other audit flags are informational. The final table is `data/processed/factprop_cleaned.parquet`; reports are in `outputs/reports/data_filtering_and_audit/`. The earlier entity-resolution pilot was discontinued.
+
+
+## Accessing the data
+
+GitHub stores the notebooks and documentation, not the data files or local Python
+environment. The `.gitkeep` files preserve otherwise empty directories. Collaborators
+can reproduce the processed data using the route below; a prebuilt download is not yet published.
+
+### Route 1: reproduce from FACTPROP (available now)
+
+After local setup, run these notebooks **top to bottom, in order**:
+
+1. **`02_data_filtering_and_audit.ipynb`** downloads the `knowledge_edges` export from
+   [FACTPROP on Hugging Face](https://huggingface.co/datasets/factprop/FACTPROP) if the
+   expected local cached export is absent. It pins revision
+   `4a78a4489fd754a02ac442ff8bcb4a916c6c192a` so collaborators use the same source.
+   It generates the cleaned factual table, node labels/aliases, source mappings,
+   excluded self-loops, and audit reports.
+2. **`03_graph_construction_and_features.ipynb`** reads those outputs, constructs the
+   directed multigraph, and saves fresh degree, PageRank, and connectivity features.
+
+Notebook **01 is optional exploration**, not a prerequisite for notebooks 02 and 03.
+The preparation steps use CPU; no GPU, LLM download, API key, or `.env` file is required.
+Internet access is needed for packages and the initial dataset download. Data-library
+versions and the source revision are pinned, but `requirements.txt` is not a full lockfile.
+
+The notebooks locate the project root by its `notebooks/` and `src/` folders. Start the
+kernel in the repository root or its `notebooks/` directory. If you run elsewhere,
+replace the path assignment explicitly: `PROJECT_ROOT` in notebook 02 and `ROOT` in 03.
+Both must point to the same project directory. Hugging Face normally caches downloads
+outside the repository unless configured otherwise; processed outputs go under the root below.
+
+For Colab, clone/copy the repository into the runtime and install `requirements.txt`.
+Run both notebooks against that same checkout (or copy notebook 02's outputs into the
+checkout used by notebook 03). Local files are not automatically synchronized with
+Colab. Persist outputs to Drive or other storage before the runtime is deleted.
+
+Expected final outputs in `data/processed/`:
+
+| File | Purpose |
+|---|---|
+| `factprop_cleaned.parquet` | 247,015 final facts: 203,610 entity edges and 43,405 literal facts |
+| `factprop_node_labels.parquet` | 59,200 QIDs with canonical labels and aliases, including isolated nodes |
+| `factprop_deduplication_sources.parquet` | Original retained records linked to representative edges |
+| `factprop_removed_self_loops.parquet` | Removed self-loop records for traceability |
+| `factprop_graph.json.gz` | Directed multigraph with node/edge attributes and calculated node features |
+| `factprop_node_features.parquet` | Per-QID degrees, PageRank, literal counts, and component membership |
+
+Reports are regenerated under `outputs/reports/`. The final graph has 49 isolated
+nodes, 75 weak components, and 24,549 strong components. These provide useful checks
+that the intended source and processing rules were used.
+
+### Route 2: use prebuilt processed outputs (not published yet)
+
+There is **currently no release asset or shared download link** for processed data.
+Until one is published, use Route 1. A future release/shared archive should include
+its source revision, producing code commit, checksums, and applicable attribution/
+redistribution terms; verify those terms before redistributing dataset-derived files.
+
+When such an archive is available, extract its processed files into
+`data/processed/` under your checkout. To run notebook 03 without rerunning notebook 02,
+you need **both** `factprop_cleaned.parquet` and `factprop_node_labels.parquet`.
+For direct graph analysis, use `factprop_graph.json.gz` and
+`factprop_node_features.parquet`; notebook 03 includes a graph-reloading example.
+Keep provenance files alongside the outputs when sharing them.
