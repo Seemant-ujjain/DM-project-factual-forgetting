@@ -1,0 +1,29 @@
+# Local Python environments
+DM-project_env/
+.venv/
+venv/
+
+# Python and notebook caches
+__pycache__/
+*.py[cod]
+.ipynb_checkpoints/
+.pytest_cache/
+
+# Credentials and machine-specific files
+.env
+.env.*
+!.env.example
+.DS_Store
+
+# Downloaded and generated artifacts (keep directory markers)
+/data/raw/*
+!/data/raw/.gitkeep
+/data/processed/*
+!/data/processed/.gitkeep
+/outputs/checkpoints/*
+!/outputs/checkpoints/.gitkeep
+/cache/
+
+# Reproducible generated reports
+/outputs/reports/*
+!/outputs/reports/.gitkeep

@@ -1,0 +1,11 @@
+# Initial exploration and graph-analysis dependencies.
+# Data-library versions match the saved Colab notebook outputs.
+# This is not a complete environment lock file.
+datasets==4.8.5
+pandas==2.2.3
+networkx==3.7
+matplotlib
+ipykernel
+
+# Required by NetworkX PageRank.
+scipy
