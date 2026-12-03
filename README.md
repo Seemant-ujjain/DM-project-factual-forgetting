@@ -266,3 +266,57 @@ The code picks the device automatically: CUDA, then Apple's GPU (MPS), then CPU
   the number of updates to decide whether to run the rest locally or on Colab/Sol.
 - Plug the laptop in and stop it from sleeping (`caffeinate -i python -m src.experiments.run_updates --which all`).
   Finished updates are skipped, so an interrupted run can simply be restarted.
+
+### Findings from the experiment (Outputs from notebook 04-09 outputs)
+
+Data generation
+
+We ran 26 counterfactual updates. Each one teaches the model a single false fact (for example, "Vivendi is headquartered in Bermuda") using a fresh LoRA adapter on the same frozen Qwen3.5-2B model, so updates never interact.
+Two updates were excluded. In one, the model never learned the new answer, so there's no edit whose side effects we could measure. In the other, control accuracy dropped too much, which signals general damage rather than targeted forgetting.
+After each valid update, we re-asked up to 30 facts per hop (hops 1–5) that the base model answered correctly. That gave 2,699 labeled pairs, of which 12.4% were forgotten: roughly 1 in 8.
+
+2. FACTPROP's settings caused global damage
+
+With the paper's exact recipe (lr 2.5e-4, up to 8 epochs, batch 4), the model forgot about half of 50 unrelated control questions. The false answer also leaked into 13.7% of other answers; for example, it started saying "Iran" for unrelated questions.
+When unrelated facts break as often as neighbors (49% vs 52%), the labels reflect broad model damage rather than graph structure, so there's nothing structural to predict.
+The fix had three parts: a lower learning rate (5e-5), 3 epochs, and rehearsal on 400 facts the model already knew, trained with its own answers. Control accuracy recovered to about 90%, leakage fell to 1.5%, and every kept edit still produced the new answer on 15 paraphrases it never trained on.
+The paper says its control check was stable but doesn't report the numbers, so this damage may also affect their results.
+
+3. Damage is local
+
+Flip rates by hop were 21.4%, 11.8%, 6.9%, 11.4% and 11.3% for hops 1–5. The background rate, measured on unrelated control facts, was about 13%.
+Only hop 1 (facts sharing an entity with the edited fact) is clearly above background, at about 1.6×. Beyond that, forgetting is indistinguishable from noise.
+FACTPROP reports errors propagating to 5 hops. Under their settings we see the same long tail, but it matches their background damage too. So we read "propagation" beyond hop 1 as mostly global damage.
+
+4. Rare facts are most vulnerable
+
+We split facts into thirds by popularity of the answer (in-degree in the graph). At hop 1, forgetting rates were 48% for low, 20% for medium and 15% for high popularity. At hop 5 they were 12%, 4% and 5%.
+So the hop curve isn't one smooth decline. It's partly a mix effect: different hops contain different shares of rare and popular facts.
+This is the opposite of FACTPROP's "popularity paradox". It fits their own Section 6 suggestion that long-tail facts may be lost because preserving them contributes little to the training objective.
+
+5. Popular edits don't spread more damage
+
+Across the 24 updates, the popularity of the edited fact had essentially no correlation with how much damage spread (Spearman ρ = 0.01).
+On the same 5 updates under FACTPROP's settings, flip rates were flat across popularity groups (56%, 48% and 53%). Global damage hid the effect. It only appears once the update is gentle enough.
+
+6. Forgetting is partly predictable
+
+We held out whole updates, 5 for testing, so the classifier is always evaluated on an edit it has never seen. Splitting rows randomly would leak information, because pairs from the same update share the same perturbation.
+The random forest reached PR-AUC 0.284, about 3.3× the chance level of 0.086, and ROC-AUC 0.80. With only 5 test updates the 95% interval is wide (0.20–0.47), but it stays well above chance.
+FACTPROP's implied rule ("popular facts are at risk") scored below chance (ROC-AUC 0.30), consistent with the reversed finding.
+Accuracy is misleading here. Predicting "retained" for everything scores 91%, and our classifier's accuracy at its chosen threshold was 87%. That's why we report PR-AUC and ROC-AUC.
+In cross-validation, adding feature groups raised PR-AUC from 0.21 (degree only) to 0.35. The biggest gain came from features describing the fact's relation to the edit.
+
+7. What drives forgetting
+
+Model confidence: the base model's log-probability of the right answer, measured before the update (so there's no leakage), was the top feature. Facts the model barely knew are the first to flip. Removing this feature cost 0.039 PR-AUC.
+Centrality: high PageRank protects a fact, because well-connected entities seem more firmly anchored. Removing it cost 0.027.
+Ties to the edit: sharing the relation, the answer entity or neighbors with the edited fact raises risk. Removing these features cost 0.016.
+Raw degree, FACTPROP's popularity measure, made the model worse; removing it improved PR-AUC by 0.020.
+Permutation importance, SHAP and the feature ablation all point the same way.
+
+8. Limitations and next steps
+
+We used a single small model (2B), whereas FACTPROP tested four models up to 31B. Our findings may not hold for larger models.
+24 updates means only 5 test updates, hence the wide confidence intervals. Our hop distance (shortest path) also differs from FACTPROP's sampled path trees.
+A natural next step is to use the classifier's predictions to choose which facts to rehearse during an update, similar to FACTPROP's PopAnchor but targeted at facts we predict are vulnerable. Running more updates and more models would tighten the results.
