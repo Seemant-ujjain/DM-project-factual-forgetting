@@ -44,3 +44,11 @@ Audit reports are in `outputs/reports/data_filtering_and_audit/`; graph statisti
 These steps make the representation consistent; they do not independently establish factual correctness. Dataset `construction_confidence` is preserved metadata, not calibrated correctness or our LLM's confidence. The small entity-resolution pilot was discontinued; its notebook was deleted, while its result artifacts were retained.
 
 Next: review graph-feature distributions, prepare an evaluation subset, choose an LLM, and establish baseline factual accuracy before controlled knowledge updates and forgetting prediction.
+
+## Implemented next steps (code ready, not yet run on the real data)
+
+Notebooks 04–08 and `src/` modules implement target selection, hop distances, betweenness and
+pair features, the baseline QA cache, independent LoRA updates with label generation, grouped
+classifier evaluation and interpretation. See "Steps 4–8" in README.md for the run order.
+The code was smoke-tested end to end on a synthetic graph with the same schema and a tiny model;
+results on the real data still need to be produced.

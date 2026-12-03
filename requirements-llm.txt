@@ -1,0 +1,14 @@
+# Notebooks 04-08 (install on top of requirements.txt).
+# On Colab, torch is preinstalled with CUDA: skip the torch line there.
+-r requirements.txt
+pyarrow
+pyyaml
+scikit-learn>=1.4
+shap
+joblib
+tqdm
+python-dateutil
+torch>=2.3
+transformers>=4.51     # Qwen3-family chat templates (enable_thinking)
+peft>=0.11
+accelerate

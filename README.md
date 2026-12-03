@@ -189,3 +189,80 @@ you need **both** `factprop_cleaned.parquet` and `factprop_node_labels.parquet`.
 For direct graph analysis, use `factprop_graph.json.gz` and
 `factprop_node_features.parquet`; notebook 03 includes a graph-reloading example.
 Keep provenance files alongside the outputs when sharing them.
+
+## Steps 4–8: labels, classifiers and interpretation
+
+All settings live in `configs/experiment.yaml` (seed, hop rule, number of targets, model name,
+LoRA hyperparameters). Change them there, not inside notebooks. Install
+`requirements-llm.txt` on top of `requirements.txt`.
+
+| Notebook | Runs on | Reads | Writes (`data/processed/`) |
+|---|---|---|---|
+| `04_targets_and_pair_features` | CPU, ~minutes | outputs of 02–03 | `factprop_node_features_ext.parquet` (adds betweenness), `targets.parquet`, `neighbor_candidates.parquet`, `neutral_facts.parquet`, `baseline_questions.parquet`, `fact_features.parquet`, `pair_features.parquet` |
+| `05_baseline_qa` | **GPU** | `baseline_questions.parquet`, `targets.parquet` | `targets.parquet` (`selected`, `is_pilot`), `baseline_cache.parquet` (K₀), `eval_pairs.parquet`, `control_questions.parquet` |
+| `06_lora_updates` (or `python -m src.experiments.run_updates --which pilot/all`) | **GPU** | targets, eval pairs, control, neutral | `updates/<update_id>/…`, `labels.parquet`, `update_summaries.csv` |
+| `07_modeling` | CPU | labels + features | `outputs/checkpoints/classifiers.joblib`, `outputs/reports/modeling/table4_test_results.csv` |
+| `08_interpretation` | CPU | the above | permutation importance, SHAP, ablation, stratified results, figures |
+
+Key design decisions implemented in the code:
+
+- **Targets are chosen before the baseline cache**, so every target has candidate neighbors at
+  every hop (a random sample would contain almost no hop-1 neighbors).
+- **Hop distance** (`src/graph/hops.py`): undirected entity graph; hop 1 = shares an entity with
+  the target; literal facts use their subject. Hubs above `hub_in_degree_threshold` are reached but
+  not expanded, so Q30 (USA) does not put the whole graph within 2 hops. Notebook 04 prints hop
+  histograms with and without this rule — decide, then report it.
+- **Counterfactual**: another object of the same relation with similar popularity, never a true
+  answer for that subject.
+- **Each update loads the base model fresh** and trains a new LoRA adapter (q/v projections,
+  r=20, α=40), with 150 template paraphrases + 400 graph-distant facts + 100 out-of-domain items
+  (put a real OOD set in `data/raw/ood_qa.jsonl` to replace the built-in arithmetic/word items).
+- An update counts only if the edit is learned on **held-out paraphrase wrappers** (≥ 0.8) and
+  control accuracy does not drop by more than 0.2. Failed updates are excluded and reported.
+- **No leakage**: all features are written in notebooks 04–05, before any update runs. Optional
+  `gold_logprob` comes from the base model only. Splits hold out whole updates; confidence
+  intervals use a bootstrap over updates.
+- The GPU steps are **resumable** (baseline answers saved per chunk; finished updates skipped).
+
+### Data-quality rules (from checking the real notebook 01–03 outputs)
+
+Implemented in `src/data/orientation.py`, `src/common.py` and `configs/experiment.yaml`:
+
+| Finding on the 247,015 cleaned facts | Handling |
+|---|---|
+| ~4.6% of entity rows are stored backwards: the question asks about the object and its answer is the subject (`Tryavna → Mihail Gerdzhikov`, "Where was Mihail Gerdzhikov born?") | Each fact is **oriented** (`fact_orientation.parquet`): gold answers, and the "subject/object" features, use the entity asked about and the answer. Hops are unchanged (undirected edges). |
+| ~2% of questions do not name their entity ("Who is the CEO of the company?") | Excluded from evaluation (`question_without_entity`). |
+| 22,034 facts have construction confidence < 0.8; at 0.5–0.6 many are wrong | Excluded from targets, evaluation, neutral and control facts (`min_construction_confidence`). Targets need ≥ 0.9. |
+| 35,975 questions have several valid answers | Excluded from evaluation (as in notebook 02's flag). |
+| Canonical labels are official names ("Federal Republic of Germany") | Counterfactual answers and paraphrase subjects use the most common surface name ("Germany"); every name is an accepted answer. |
+| Scoring needs "U.S.A." = "USA", "&" = "and", "J. R. R." = "J.R.R." | Handled in `qa_eval.normalize`; a few missing short names (UK, USA) added in `EXTRA_ALIASES`. |
+| Inverse-wording rows ("Who was born in Kowloon?"), job-title nodes, `CapitalCityOfCountry` rows meaning "capital of the country containing X" | Targets come only from rows whose question matches the relation's normal wording (`TARGET_QUESTION_PATTERNS`), never touch `CurrentPosition` objects; `CapitalCityOfCountry` is not a target relation. |
+| Counterfactuals of the wrong type (a university as a birthplace) | Counterfactual must appear ≥ 2 times as an object of the relation in clean rows and take ≥ 30% of its in-edges from that relation. |
+| USA (in-degree 13K) would take most high-popularity targets | At most 2 targets per object. |
+| Plain hops: median target has ~107 / 3.9K / 67K / 113K / 40K facts at hops 1–5 and only ~2K beyond | Plain hops are the default (no hub blocking). For targets with < 400 usable facts beyond hop 5, neutral training facts are topped up with hop-5 facts that are not evaluation candidates (`neutral_facts.source`). |
+
+| Notebook 02's canonical label is sometimes a rare variant: Q38903 is labelled "Universal Music Taiwan" but appears 135 times as "Universal Music Group"; ~1,350 target-eligible answers have a canonical label different from their common name | Target tables show `true_answer` (the common name). Scoring always accepts every name. Review targets by `true_answer`, not `object_node_label`. |
+| Some facts are wrong or outdated in FACTPROP, or have ambiguous names ("Tommy Wilson") — structure filters cannot see this | **Target check**: notebook 04 picks 60 candidates; notebook 05 asks each target question to the base model and keeps the first 30 it answers correctly (FACTPROP also counts only clean-correct facts). Only those 30 get neighbors asked and LoRA updates. Costs seconds of GPU time. |
+| Generic counterfactuals ("Academy") | Rejected (`GENERIC_LABELS` in `src/data/orientation.py`). |
+
+Review notebook 04's candidate list once, then list rejected targets under `targets.exclude_edge_ids`:
+notebook 05 skips them when it picks the final targets, so notebook 04 does not need to be rerun
+(a rerun would bring in new, unreviewed candidates). Skim `outputs/reports/baseline_qa/selected_targets.csv` after notebook 05. To reject a target or an
+entity by hand: `targets.exclude_edge_ids` / `targets.exclude_qids` in the config, then rerun 04–05.
+
+Before the full run, do the **pilot checklist** at the end of section 1 of notebook 06
+(edit learned, control accuracy, label balance, flip rate falling with hop).
+
+### Running the GPU steps locally on an Apple Silicon Mac
+
+The code picks the device automatically: CUDA, then Apple's GPU (MPS), then CPU
+(`qa_eval.pick_device()`). On a Mac it uses MPS with the dtype from the config.
+
+- Use a recent PyTorch (`pip install -U torch`) on macOS 14 or later. If you get a bfloat16 error
+  on MPS, set `dtype: float16` in `configs/experiment.yaml`.
+- `export PYTORCH_ENABLE_MPS_FALLBACK=1` lets any operation that MPS lacks fall back to the CPU.
+- You need roughly 16 GB of unified memory for a 2B model; close other heavy apps.
+- Time one pilot update first: `minutes` in `data/processed/updates/U00/summary.json`. Multiply by
+  the number of updates to decide whether to run the rest locally or on Colab/Sol.
+- Plug the laptop in and stop it from sleeping (`caffeinate -i python -m src.experiments.run_updates --which all`).
+  Finished updates are skipped, so an interrupted run can simply be restarted.

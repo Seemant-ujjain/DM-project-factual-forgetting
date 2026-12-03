@@ -1,0 +1,91 @@
+# Shared settings for notebooks 04-08 and src/experiments/run_updates.py.
+# Change values here, not inside notebooks, so every teammate runs the same experiment.
+
+seed: 572
+
+graph:
+  max_hop: 5
+  # Nodes with in-degree above this are never expanded during BFS (they can still be
+  # reached, and facts that touch them still get a distance). null = plain hops (FACTPROP-style).
+  # On the real graph plain hops already give facts at every hop (median per target:
+  # ~107 / 3.9K / 67K / 113K / 40K at hops 1-5), so blocking is off by default.
+  # Notebook 04 prints the comparison; set e.g. 1000 to switch it on.
+  hub_in_degree_threshold: null
+  betweenness_samples: 500        # k for approximate betweenness
+
+targets:
+  # Facts below this FACTPROP construction confidence are never used as targets, evaluated
+  # neighbors, neutral training facts or control questions: at 0.5-0.6 many rows are wrong
+  # (e.g. "The Holy Spirit" -> nationality "State of Israel"). Removes ~9% of facts.
+  min_construction_confidence: 0.8
+  target_min_confidence: 0.9      # stricter for the edited facts themselves
+  max_targets_per_object: 2       # stops USA (in-degree 13K) from taking the whole high-popularity bin
+  cf_min_relation_share: 0.3      # counterfactual must get >= 30% of its in-edges from the relation
+  # Targets you reject after reading notebook 04's candidate list. Notebook 05 skips them when it
+  # picks the final targets, so no rerun of notebook 04 is needed (a rerun would pick replacements).
+  exclude_edge_ids: [28572, 34046, 45146, 96157, 97569, 133129, 146358, 194840, 231566, 297796]
+  exclude_qids: []                # entities never used as target subject/answer or counterfactual
+  # Relations to leave out of evaluation entirely (e.g. [CurrentPosition] if its job-title
+  # answers turn out too noisy to score in notebook 05's accuracy table).
+  eval_exclude_relations: []
+  # Notebook 04 picks n_candidates; notebook 05 asks each target question to the base model
+  # and keeps the first n_updates it answers correctly (wrong, outdated or ambiguous facts drop
+  # out). The pilot is the first n_pilot of those.
+  n_candidates: 60
+  n_updates: 30
+  n_pilot: 5
+  popularity_bins: 3              # object in-degree terciles
+  neighbor_candidates_per_hop: 100   # asked to the base model; ~30 correct ones are kept
+  neighbors_per_hop: 30
+  # Relations whose object is an entity and has a clean "replace with another object" counterfactual.
+  allowed_relations:
+    - BirthPlace
+    - CurrentEmployer
+    - HeadquartersCity
+    - AlmaMaterPrimary
+    - NationalityPrimary
+    - HeadquartersCountry
+    - ParentOrganization
+    - CountryOfCity
+    - FoundedByPrimary
+    - AuthorOfWorkPrimary
+    - ChiefExecutiveOfficerCurrent
+    - LanguageOfWorkPrimary
+    - PublisherPrimary
+    - StockExchangePrimary
+    - CountryOfIncorporation
+    # CapitalCityOfCountry left out: its rows mean "capital of the country containing X"
+    - DevelopedByPrimary
+    - ManufacturedByPrimary
+
+baseline:
+  # Verify the exact Hugging Face ID before running (the progress report names Qwen3.5-2B).
+  model_name: Qwen/Qwen3.5-2B
+  dtype: bfloat16                 # use float32 on CPU
+  stratified_sample_size: 8000    # extra stratified questions on top of neighbor candidates
+  n_control: 50
+  batch_size: 64
+  max_new_tokens: 24
+  compute_gold_logprob: true      # optional pre-update confidence feature (from M0 only)
+
+lora:
+  r: 20
+  alpha: 40
+  dropout: 0.1
+  target_modules: [q_proj, v_proj]
+  learning_rate: 0.00005
+  batch_size: 8
+  max_epochs: 3
+  early_stop_loss: 0.001
+  n_paraphrases: 30
+  n_heldout_paraphrases: 15
+  n_neutral: 400
+  neutral_source: known
+  n_ood: 100
+  success_threshold: 0.8          # share of held-out paraphrases answered with the counterfactual
+  control_drop_flag: 0.2          # flag the update if control accuracy drops by more than this
+
+modeling:
+  test_update_fraction: 0.2
+  cv_folds: 5
+  bootstrap_rounds: 1000
